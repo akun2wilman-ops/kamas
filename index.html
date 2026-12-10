@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KAMAS - Koperasi Simpan Pinjam MTsN 1 Ciamis</title>
+<style>
+:root{--hijau:#0f5c3f;--hijau2:#17805a;--emas:#c9a227;--latar:#f4f6f3;--garis:#dde3dc;--teks:#1d2a24}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--latar);color:var(--teks)}
+[hidden]{display:none!important}
+header{background:var(--hijau);color:#fff;border-bottom:4px solid var(--emas);padding:12px 16px;display:flex;gap:12px;align-items:center}
+header h1{margin:0;font-size:20px;letter-spacing:2px}header small{display:block;opacity:.85;font-size:12px}
+header .sp{flex:1}
+button{font:inherit;border:0;border-radius:8px;padding:9px 14px;background:var(--hijau2);color:#fff;cursor:pointer}
+button:disabled{opacity:.5;cursor:wait}
+button.sek{background:#fff;color:var(--hijau);border:1px solid var(--garis)}
+input,select{font:inherit;width:100%;padding:9px 10px;border:1px solid var(--garis);border-radius:8px;background:#fff}
+label{display:block;font-size:13px;margin:10px 0 4px}
+.kartu{background:#fff;border:1px solid var(--garis);border-radius:12px;padding:20px}
+.masuk{max-width:380px;margin:32px auto;padding:0 16px}
+.masuk button[type=submit]{width:100%;margin-top:16px}
+.tautan{background:none;color:var(--hijau);padding:6px 0;text-decoration:underline}
+.layar{display:flex;min-height:calc(100vh - 76px)}
+nav{width:210px;background:#fff;border-right:1px solid var(--garis);padding:12px}
+nav button{display:block;width:100%;text-align:left;background:none;color:var(--teks);margin-bottom:4px}
+nav button.aktif{background:var(--hijau);color:#fff}
+main{flex:1;padding:20px;min-width:0}
+.alat{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}.alat input{flex:1;min-width:180px;width:auto}.alat select{width:auto}
+.lencana{padding:2px 8px;border-radius:99px;font-size:12px;background:#e3f1e9;color:var(--hijau)}
+.lencana.nonaktif{background:#f6eed3;color:#765c0b}.lencana.keluar{background:#f4e1e1;color:#8c2626}
+.formulir{max-width:520px}.aksi{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+dt{font-size:13px;opacity:.7}dd{margin:0 0 10px}
+.kanan{text-align:right;white-space:nowrap}tr.batal td{opacity:.55}h3{margin:20px 0 8px}
+#cetak{display:none}
+@media print{body{background:#fff;color:#000}body>*:not(#cetak){display:none!important}#cetak{display:block;padding:8mm}
+#cetak .kop{text-align:center;border-bottom:3px double #000;margin-bottom:12px;padding-bottom:8px}#cetak h2,#cetak p{margin:4px 0}
+#cetak table{min-width:0;font-size:12px}#cetak .ttd{display:flex;justify-content:space-between;margin-top:28px;text-align:center}#cetak .ttd div{width:40%}}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
+.angka{border-top:4px solid var(--emas)}.angka b{display:block;font-size:22px;color:var(--hijau)}
+.tabel{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:640px}
+th,td{padding:8px;border-bottom:1px solid var(--garis);text-align:left}
+#notif{position:fixed;right:16px;bottom:16px;left:16px;max-width:420px;margin-left:auto;padding:12px 16px;border-radius:8px;color:#fff;background:var(--hijau);z-index:9}
+#notif.gagal{background:#a32d2d}
+@media(max-width:700px){nav{display:none;width:100%}nav.buka{display:block}.layar{display:block}main{padding:14px}}
+@media(min-width:701px){#menu{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <button id="menu" class="sek" aria-label="Menu" hidden>&#9776;</button>
+  <div><h1>KAMAS</h1><small>MTsN 1 Ciamis, Jl. Panyingkiran No. 70, Ciamis</small></div>
+  <span class="sp"></span>
+  <button id="keluar" class="sek" hidden>Keluar</button>
+</header>
+
+<section id="auth" class="masuk" hidden>
+  <form id="form" class="kartu">
+    <h2 id="judul">Masuk</h2>
+    <div id="bNama"><label for="nama">Nama lengkap</label><input id="nama" autocomplete="name"></div>
+    <div id="bEmail"><label for="email">Email</label><input id="email" type="email" autocomplete="email"></div>
+    <div id="bSandi"><label for="sandi">Kata sandi (min. 8 karakter)</label><input id="sandi" type="password" minlength="8"></div>
+    <button type="submit" id="kirim">Masuk</button>
+    <div>
+      <button type="button" class="tautan" data-mode="masuk">Masuk</button> &middot;
+      <button type="button" class="tautan" data-mode="daftar">Daftar</button> &middot;
+      <button type="button" class="tautan" data-mode="lupa">Lupa kata sandi</button>
+    </div>
+  </form>
+</section>
+
+<section id="app" class="layar" hidden>
+  <nav id="nav"></nav>
+  <main id="isi"></main>
+</section>
+<div id="notif" role="status" hidden></div>
+<div id="cetak"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+// ===== ISI DUA BARIS INI (Supabase > Project Settings > API Keys) =====
+const SUPABASE_URL = "https://XXXXXXXX.supabase.co";
+const SUPABASE_KEY = "sb_publishable_XXXXXXXX";  // JANGAN pernah memakai secret/service_role key
+// =====================================================================
+
+const $ = id => document.getElementById(id);
+const rupiah = n => "Rp " + Number(n || 0).toLocaleString("id-ID");
+let db, profil = null, mode = "masuk";
+
+// Semua teks dimasukkan lewat textContent / node, tidak lewat innerHTML (mencegah XSS)
+function el(tag, props = {}, ...anak) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...anak.filter(a => a !== null && a !== undefined));
+  return e;
+}
+function notif(pesan, gagal) {
+  const n = $("notif");
+  n.textContent = pesan; n.className = gagal ? "gagal" : ""; n.hidden = false;
+  clearTimeout(n.t); n.t = setTimeout(() => n.hidden = true, 5000);
+}
+function terjemah(p) {
+  if (p.includes("anggota_nip_key")) return "NIP sudah dipakai anggota lain.";
+  if (p.includes("profiles_anggota_id_key")) return "Data anggota itu sudah terhubung ke akun lain.";
+  if (p === "Invalid login credentials") return "Email atau kata sandi salah.";
+  if (p === "Email not confirmed") return "Email belum dikonfirmasi. Periksa kotak masuk Anda.";
+  return p;
+}
+const hariIni = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
+const tanggal = t => new Date(t + "T00:00:00").toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
+async function jalan(janji) {
+  const { data, error } = await janji;
+  if (error) { notif(terjemah(error.message), true); throw error; }
+  return data;
+}
+
+function aturMode(m) {
+  mode = m;
+  $("judul").textContent = $("kirim").textContent =
+    { masuk: "Masuk", daftar: "Daftar", lupa: "Kirim tautan reset", baru: "Simpan kata sandi baru" }[m];
+  for (const [id, tampil] of [["Nama", m === "daftar"], ["Email", m !== "baru"], ["Sandi", m !== "lupa"]]) {
+    $("b" + id).hidden = !tampil;
+    $(id.toLowerCase()).required = tampil;
+  }
+  $("auth").hidden = false; $("app").hidden = true;
+}
+document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => aturMode(b.dataset.mode));
+
+$("form").onsubmit = async ev => {
+  ev.preventDefault();
+  const email = $("email").value.trim(), password = $("sandi").value;
+  const balik = location.origin + location.pathname;
+  $("kirim").disabled = true;
+  try {
+    if (mode === "masuk") await jalan(db.auth.signInWithPassword({ email, password }));
+    else if (mode === "daftar") {
+      const d = await jalan(db.auth.signUp({ email, password,
+        options: { data: { nama: $("nama").value.trim() }, emailRedirectTo: balik } }));
+      if (!d.session) { notif("Pendaftaran diterima. Periksa email untuk konfirmasi."); aturMode("masuk"); }
+    } else if (mode === "lupa") {
+      await jalan(db.auth.resetPasswordForEmail(email, { redirectTo: balik }));
+      notif("Jika email terdaftar, tautan reset akan dikirim.");
+    } else {
+      await jalan(db.auth.updateUser({ password }));
+      notif("Kata sandi diperbarui."); await muat();
+    }
+  } catch (e) { /* pesan sudah ditampilkan */ }
+  $("kirim").disabled = false;
+};
+$("keluar").onclick = () => db.auth.signOut();
+$("menu").onclick = () => $("nav").classList.toggle("buka");
+
+async function muat() {
+  const { data: { session } } = await db.auth.getSession();
+  $("keluar").hidden = $("menu").hidden = !session;
+  if (!session) { profil = null; $("isi").replaceChildren(); $("cetak").replaceChildren(); aturMode("masuk"); return; }
+  profil = await jalan(db.from("profiles").select("*").eq("id", session.user.id).single());
+  $("auth").hidden = true; $("app").hidden = false;
+  const menu = [["Beranda", beranda]];
+  const aktif = profil.aktif && profil.peran;
+  if (aktif && profil.peran !== "anggota") menu.push(["Data Anggota", dataAnggota]);
+  if (aktif && profil.peran !== "anggota") menu.push(["Simpanan", simpanan]);
+  if (aktif && profil.anggota_id) menu.push(["Simpanan Saya", () => bukuSimpanan(profil.anggota_id, false)], ["Data Saya", dataSaya]);
+  if (profil.aktif && profil.peran === "admin") menu.push(["Verifikasi Pengguna", pengguna]);
+  $("nav").replaceChildren(...menu.map(([label, fn], i) => el("button", {
+    textContent: label, className: i ? "" : "aktif",
+    onclick: ev => {
+      $("nav").querySelectorAll("button").forEach(b => b.classList.remove("aktif"));
+      ev.target.classList.add("aktif"); $("nav").classList.remove("buka"); fn().catch(console.error);
+    }
+  })));
+  await beranda();
+}
+
+const kartuAngka = (label, nilai) => el("div", { className: "kartu angka" }, label, el("b", { textContent: nilai }));
+
+async function beranda() {
+  const isi = $("isi");
+  const sapa = el("h2", { textContent: "Assalamu'alaikum, " + profil.nama });
+  if (!profil.aktif || !profil.peran) {
+    isi.replaceChildren(sapa, el("p", { className: "kartu", textContent: profil.aktif
+      ? "Akun Anda sedang menunggu verifikasi admin koperasi."
+      : "Akun Anda dinonaktifkan. Hubungi admin koperasi." }));
+    return;
+  }
+  let kartu;
+  if (profil.peran === "anggota") {
+    const [rek, pj] = await Promise.all([
+      jalan(db.from("rekening_simpanan").select("jenis,saldo").eq("anggota_id", profil.anggota_id).order("jenis")),
+      jalan(db.from("pinjaman").select("nomor,pokok,status").eq("anggota_id", profil.anggota_id))
+    ]);
+    kartu = [...rek.map(r => kartuAngka("Simpanan " + r.jenis, rupiah(r.saldo))),
+             ...pj.map(p => kartuAngka(p.nomor + " (" + p.status + ")", rupiah(p.pokok)))];
+  } else {
+    const r = await jalan(db.rpc("ringkasan_dashboard"));
+    kartu = [
+      kartuAngka("Anggota aktif", r.anggota),
+      kartuAngka("Total simpanan", rupiah(r.simpanan)),
+      kartuAngka("Pinjaman beredar", rupiah(r.pinjaman_beredar)),
+      kartuAngka("Saldo kas", rupiah(r.kas)),
+      kartuAngka("Jatuh tempo bulan ini", rupiah(r.jatuh_tempo)),
+      kartuAngka("Tunggakan", rupiah(r.tunggakan)),
+      kartuAngka("Menunggu persetujuan", r.menunggu_persetujuan)
+    ];
+  }
+  isi.replaceChildren(sapa, el("p", { textContent: "Peran: " + profil.peran }), el("div", { className: "grid" }, ...kartu));
+}
+
+const lencana = status => el("span", { className: "lencana " + status, textContent: status });
+
+async function dataAnggota() {
+  const semua = await jalan(db.from("anggota").select("*").order("no_anggota"));
+  const admin = profil.peran === "admin";
+  const cari = el("input", { type: "search", placeholder: "Cari nama, nomor anggota, NIP, atau HP", ariaLabel: "Cari anggota" });
+  const saring = el("select", { ariaLabel: "Status" }, ...[["", "Semua status"], ["aktif", "Aktif"], ["nonaktif", "Nonaktif"], ["keluar", "Keluar"]]
+    .map(([v, t]) => el("option", { value: v, textContent: t })));
+  const badan = el("tbody"), jumlah = el("p");
+  const gambar = () => {
+    const q = cari.value.trim().toLowerCase();
+    const hasil = semua.filter(a => (!saring.value || a.status === saring.value) &&
+      [a.nama, a.no_anggota, a.nip, a.no_hp].some(x => (x || "").toLowerCase().includes(q)));
+    jumlah.textContent = hasil.length + " dari " + semua.length + " anggota";
+    badan.replaceChildren(...hasil.map(a => el("tr", {},
+      ...[a.no_anggota, a.nama, a.nip || "-", a.no_hp || "-", tanggal(a.tanggal_masuk), lencana(a.status),
+          admin ? el("button", { className: "sek", textContent: "Ubah", onclick: () => formAnggota(a) }) : null]
+        .map(x => el("td", {}, x)))));
+    if (!hasil.length) badan.replaceChildren(el("tr", {}, el("td", { colSpan: 7,
+      textContent: semua.length ? "Tidak ada anggota yang cocok." : "Belum ada anggota." })));
+  };
+  cari.oninput = saring.onchange = gambar;
+  gambar();
+  $("isi").replaceChildren(el("h2", { textContent: "Data Anggota" }),
+    el("div", { className: "alat" }, cari, saring,
+      admin ? el("button", { textContent: "+ Tambah anggota", onclick: () => formAnggota() }) : null),
+    jumlah,
+    el("div", { className: "kartu tabel" }, el("table", {},
+      el("thead", {}, el("tr", {}, ...["No. Anggota", "Nama", "NIP", "No. HP", "Tanggal masuk", "Status", ""].map(t => el("th", { textContent: t })))),
+      badan)));
+}
+
+function formAnggota(a) {
+  const isian = {};
+  const baris = (kunci, label, props) => {
+    const input = el(props.pilihan ? "select" : "input", { id: "a_" + kunci });
+    if (props.pilihan) input.append(...props.pilihan.map(v => el("option", { value: v, textContent: v })));
+    else Object.assign(input, props);
+    input.value = (a && a[kunci]) || props.awal || "";
+    isian[kunci] = input;
+    return el("div", {}, el("label", { htmlFor: input.id, textContent: label }), input);
+  };
+  const simpan = el("button", { type: "submit", textContent: "Simpan" });
+  const form = el("form", { className: "kartu formulir" },
+    baris("nama", "Nama lengkap *", { required: true, maxLength: 100 }),
+    baris("nip", "NIP (kosongkan bila tidak ada)", { maxLength: 30 }),
+    baris("alamat", "Alamat", { maxLength: 200 }),
+    baris("no_hp", "Nomor HP", { type: "tel", maxLength: 20, pattern: "[0-9+ \\-]{8,20}", title: "8-20 angka" }),
+    baris("tanggal_masuk", "Tanggal masuk *", { type: "date", required: true, max: hariIni(), awal: hariIni() }),
+    baris("status", "Status", { pilihan: ["aktif", "nonaktif", "keluar"], awal: "aktif" }),
+    el("div", { className: "aksi" }, simpan,
+      el("button", { type: "button", className: "sek", textContent: "Batal", onclick: () => dataAnggota().catch(console.error) })));
+  form.onsubmit = async ev => {
+    ev.preventDefault();
+    if (!isian.nama.value.trim()) return notif("Nama wajib diisi.", true);
+    if (!confirm((a ? "Simpan perubahan data " : "Tambah anggota ") + isian.nama.value.trim() + "?")) return;
+    simpan.disabled = true;
+    try {
+      await jalan(db.rpc("simpan_anggota", {
+        p_id: a ? a.id : null, p_nip: isian.nip.value, p_nama: isian.nama.value, p_alamat: isian.alamat.value.trim(),
+        p_hp: isian.no_hp.value.trim(), p_tanggal_masuk: isian.tanggal_masuk.value, p_status: isian.status.value }));
+      notif("Data anggota tersimpan.");
+      await dataAnggota();
+    } catch (e) { simpan.disabled = false; }
+  };
+  $("isi").replaceChildren(el("h2", { textContent: a ? "Ubah " + a.no_anggota : "Tambah Anggota" }), form);
+}
+
+async function dataSaya() {
+  const a = await jalan(db.from("anggota").select("*").eq("id", profil.anggota_id).single());
+  const isi = [["Nomor anggota", a.no_anggota], ["Nama", a.nama], ["NIP", a.nip], ["Alamat", a.alamat],
+    ["Nomor HP", a.no_hp], ["Tanggal masuk", tanggal(a.tanggal_masuk)], ["Status", a.status]];
+  $("isi").replaceChildren(el("h2", { textContent: "Data Saya" }),
+    el("dl", { className: "kartu formulir" }, ...isi.flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v || "-" })])),
+    el("p", { textContent: "Jika ada data yang keliru, hubungi admin koperasi." }));
+}
+
+// ===== SIMPANAN =====
+const JENIS = ["pokok", "wajib", "sukarela"];
+
+function terbilang(n) {
+  const s = ["", "satu", "dua", "tiga", "empat", "lima", "enam", "tujuh", "delapan", "sembilan", "sepuluh", "sebelas"];
+  const f = x => x < 12 ? s[x]
+    : x < 20 ? f(x - 10) + " belas"
+    : x < 100 ? f(Math.floor(x / 10)) + " puluh " + f(x % 10)
+    : x < 200 ? "seratus " + f(x - 100)
+    : x < 1000 ? f(Math.floor(x / 100)) + " ratus " + f(x % 100)
+    : x < 2000 ? "seribu " + f(x - 1000)
+    : x < 1e6 ? f(Math.floor(x / 1000)) + " ribu " + f(x % 1000)
+    : x < 1e9 ? f(Math.floor(x / 1e6)) + " juta " + f(x % 1e6)
+    : x < 1e12 ? f(Math.floor(x / 1e9)) + " miliar " + f(x % 1e9)
+    : f(Math.floor(x / 1e12)) + " triliun " + f(x % 1e12);
+  return (f(Math.floor(n)).replace(/\s+/g, " ").trim() || "nol") + " rupiah";
+}
+const nomorBukti = t => "SMP-" + t.tanggal.replaceAll("-", "") + "-" + t.id.slice(0, 8).toUpperCase();
+const th = judul => el("thead", {}, el("tr", {}, ...judul.map(t => el("th", { textContent: t }))));
+const sel = (x, kelas = "") => el("td", { className: kelas }, x);
+
+function cetak(judul, isi, pg, penerima) {
+  const ttd = (jabatan, nama) => el("div", {}, jabatan, el("br"), el("br"), el("br"), el("br"), "( " + (nama || "........................") + " )");
+  $("cetak").replaceChildren(
+    el("div", { className: "kop" }, el("h2", { textContent: pg.nama_koperasi + " - Koperasi Simpan Pinjam" }), el("p", { textContent: pg.alamat })),
+    el("h2", { textContent: judul }), isi,
+    el("div", { className: "ttd" }, ttd("Anggota", penerima), ttd("Bendahara", pg.nama_bendahara)));
+  window.print();
+}
+
+async function simpanan() {
+  const semua = await jalan(db.from("anggota").select("id,no_anggota,nama,status,rekening_simpanan(jenis,saldo)").order("no_anggota"));
+  const saldo = (a, j) => Number(a.rekening_simpanan.find(r => r.jenis === j)?.saldo || 0);
+  const total = a => JENIS.reduce((t, j) => t + saldo(a, j), 0);
+  const cari = el("input", { type: "search", placeholder: "Cari nama atau nomor anggota", ariaLabel: "Cari anggota" });
+  const badan = el("tbody");
+  const gambar = () => {
+    const q = cari.value.trim().toLowerCase();
+    badan.replaceChildren(...semua.filter(a => (a.nama + " " + a.no_anggota).toLowerCase().includes(q)).map(a => el("tr", {},
+      sel(a.no_anggota), sel(a.nama), ...JENIS.map(j => sel(rupiah(saldo(a, j)), "kanan")), sel(rupiah(total(a)), "kanan"),
+      sel(el("button", { className: "sek", textContent: "Buku", onclick: () => bukuSimpanan(a.id, true).catch(console.error) })))));
+    if (!badan.children.length) badan.append(el("tr", {}, el("td", { colSpan: 7, textContent: "Tidak ada anggota." })));
+  };
+  cari.oninput = gambar; gambar();
+  $("isi").replaceChildren(el("h2", { textContent: "Simpanan" }),
+    el("div", { className: "grid" }, ...JENIS.map(j => kartuAngka("Total " + j, rupiah(semua.reduce((t, a) => t + saldo(a, j), 0))))),
+    el("div", { className: "alat", style: "margin-top:16px" }, cari),
+    el("div", { className: "kartu tabel" }, el("table", {}, th(["No. Anggota", "Nama", "Pokok", "Wajib", "Sukarela", "Total", ""]), badan)));
+}
+
+async function bukuSimpanan(id, kelola) {
+  const [a, rek, trx, pg] = await Promise.all([
+    jalan(db.from("anggota").select("id,no_anggota,nama,status").eq("id", id).single()),
+    jalan(db.from("rekening_simpanan").select("jenis,saldo").eq("anggota_id", id)),
+    jalan(db.from("transaksi_simpanan").select("*,rekening_simpanan(jenis)").eq("anggota_id", id).order("tanggal").order("dibuat")),
+    jalan(db.from("pengaturan").select("*").eq("id", 1).single())
+  ]);
+  const bisaCatat = kelola && profil.peran === "bendahara";
+  const saldo = j => Number(rek.find(r => r.jenis === j)?.saldo || 0);
+  const dibalik = new Set(trx.map(t => t.membalik_id).filter(Boolean));
+  const jalanSaldo = {};
+  const baris = trx.map(t => {
+    const jenis = t.rekening_simpanan.jenis;
+    jalanSaldo[jenis] = (jalanSaldo[jenis] || 0) + Number(t.jumlah);
+    const bulan = t.periode ? " (" + new Date(t.periode + "T00:00:00").toLocaleDateString("id-ID", { month: "long", year: "numeric" }) + ")" : "";
+    return { t, jenis, saldo: jalanSaldo[jenis], ket: (t.membalik_id ? "Pembalik. " : dibalik.has(t.id) ? "Dibatalkan. " : "") + (t.keterangan || "Simpanan " + jenis) + bulan };
+  });
+
+  const saring = el("select", { ariaLabel: "Jenis simpanan" }, el("option", { value: "", textContent: "Semua jenis" }),
+    ...JENIS.map(j => el("option", { value: j, textContent: j })));
+  const kolom = ["Tanggal", "Jenis", "Keterangan", "Setor", "Tarik", "Saldo jenis"];
+  const tabel = (daftar, aksi) => el("table", {}, th(aksi ? [...kolom, ""] : kolom), el("tbody", {}, ...daftar.map(b => {
+    const n = Number(b.t.jumlah);
+    const tombol = aksi && el("div", { className: "alat", style: "margin:0;flex-wrap:nowrap" },
+      el("button", { className: "sek", textContent: "Kuitansi", onclick: () => kuitansi(b.t, b.jenis) }),
+      bisaCatat && !b.t.membalik_id && !dibalik.has(b.t.id)
+        ? el("button", { className: "sek", textContent: "Batalkan", onclick: ev => batalkan(b.t, ev.target) }) : null);
+    return el("tr", { className: dibalik.has(b.t.id) || b.t.membalik_id ? "batal" : "" },
+      sel(tanggal(b.t.tanggal)), sel(b.jenis), sel(b.ket),
+      sel(n > 0 ? rupiah(n) : "-", "kanan"), sel(n < 0 ? rupiah(-n) : "-", "kanan"), sel(rupiah(b.saldo), "kanan"),
+      aksi ? sel(tombol) : null);
+  })));
+  const tersaring = () => baris.filter(b => !saring.value || b.jenis === saring.value);
+  const wadah = el("div", { className: "kartu tabel" });
+  const gambar = () => wadah.replaceChildren(trx.length ? tabel(tersaring(), true) : "Belum ada transaksi.");
+  saring.onchange = gambar; gambar();
+
+  const identitas = () => el("p", { textContent: a.no_anggota + " - " + a.nama });
+  function kuitansi(t, jenis) {
+    const n = Math.abs(Number(t.jumlah));
+    const rinci = [["Nomor", nomorBukti(t)], ["Tanggal", tanggal(t.tanggal)], ["Anggota", a.no_anggota + " - " + a.nama],
+      ["Transaksi", (t.membalik_id ? "Pembalik " : "") + (t.jumlah > 0 ? "Setoran" : "Penarikan") + " simpanan " + jenis],
+      ["Jumlah", rupiah(n)], ["Terbilang", terbilang(n)], ["Keterangan", t.keterangan || "-"]];
+    if (dibalik.has(t.id)) rinci.push(["Status", "DIBATALKAN"]);
+    cetak("Kuitansi Simpanan", el("table", {}, ...rinci.map(([k, v]) => el("tr", {}, sel(k), sel(v)))), pg, a.nama);
+  }
+  async function batalkan(t, tombol) {
+    const alasan = (prompt("Alasan pembatalan " + rupiah(Math.abs(t.jumlah)) + " (" + nomorBukti(t) + "):") || "").trim();
+    if (!alasan) return;
+    tombol.disabled = true;
+    try {
+      await jalan(db.rpc("balik_simpanan", { p_transaksi: t.id, p_alasan: alasan }));
+      notif("Transaksi dibatalkan dengan transaksi pembalik.");
+      await bukuSimpanan(id, kelola);
+    } catch (e) { tombol.disabled = false; }
+  }
+
+  const kepala = kelola
+    ? el("button", { className: "sek", textContent: "\u2190 Daftar simpanan", onclick: () => simpanan().catch(console.error) }) : null;
+  $("isi").replaceChildren(...[kepala,
+    el("h2", { textContent: "Buku Simpanan" }), identitas(),
+    el("div", { className: "grid" }, ...JENIS.map(j => kartuAngka("Simpanan " + j, rupiah(saldo(j))))),
+    bisaCatat ? el("h3", { textContent: "Catat transaksi" }) : null,
+    bisaCatat ? formSimpanan(a, pg, saldo, () => bukuSimpanan(id, kelola)) : null,
+    el("h3", { textContent: "Riwayat" }),
+    el("div", { className: "alat" }, saring, el("button", { className: "sek", textContent: "Cetak buku", onclick: () =>
+      cetak("Buku Simpanan" + (saring.value ? " " + saring.value : ""), el("div", {}, identitas(), tabel(tersaring(), false)), pg, a.nama) })),
+    wadah].filter(Boolean));
+}
+
+function formSimpanan(a, pg, saldo, selesai) {
+  let kunci = crypto.randomUUID();  // kunci sama saat diulang, sehingga tidak tercatat dua kali
+  const opsi = daftar => daftar.map(([v, t]) => el("option", { value: v, textContent: t }));
+  const jenis = el("select", { id: "s_jenis" }, ...opsi(JENIS.map(j => [j, j])));
+  const arah = el("select", { id: "s_arah" });
+  const jumlah = el("input", { id: "s_jumlah", type: "number", min: "1", step: "1", required: true, inputMode: "numeric" });
+  const baca = el("small");
+  const tgl = el("input", { id: "s_tgl", type: "date", required: true, max: hariIni(), value: hariIni() });
+  const periode = el("input", { id: "s_periode", type: "month", value: hariIni().slice(0, 7) });
+  const ket = el("input", { id: "s_ket", maxLength: 150 });
+  const grup = (label, input, ...lain) => el("div", {}, el("label", { htmlFor: input.id, textContent: label }), input, ...lain);
+  const bPeriode = grup("Untuk bulan", periode);
+  const simpan = el("button", { type: "submit", textContent: "Simpan transaksi" });
+
+  const sesuaikan = () => {
+    const keluar = a.status === "keluar";
+    const boleh = [];
+    if (a.status === "aktif") boleh.push(["setor", "Setor"]);
+    if (jenis.value === "sukarela" || keluar) boleh.push(["tarik", "Tarik"]);
+    const lama = arah.value;
+    arah.replaceChildren(...opsi(boleh));
+    if (boleh.some(([v]) => v === lama)) arah.value = lama;
+    const perluBulan = jenis.value === "wajib" && arah.value === "setor";
+    bPeriode.hidden = !perluBulan; periode.required = perluBulan;
+    simpan.disabled = !boleh.length;
+  };
+  const isiNominal = () => {
+    jumlah.value = arah.value === "setor" && jenis.value !== "sukarela" ? Number(pg["simpanan_" + jenis.value]) || "" : "";
+  };
+  const tulis = () => baca.textContent = Number(jumlah.value) > 0 ? rupiah(jumlah.value) + " - " + terbilang(Number(jumlah.value)) : "";
+
+  const form = el("form", { className: "kartu formulir" },
+    grup("Jenis simpanan", jenis), grup("Transaksi", arah), bPeriode, grup("Jumlah (Rp)", jumlah, baca),
+    grup("Tanggal", tgl), grup("Keterangan", ket),
+    el("div", { className: "aksi" }, simpan),
+    a.status === "aktif" ? null : el("p", { textContent: "Anggota berstatus " + a.status + ": setoran tidak diterima." }));
+  jenis.onchange = arah.onchange = () => { sesuaikan(); isiNominal(); tulis(); };
+  form.oninput = () => { kunci = crypto.randomUUID(); tulis(); };
+  sesuaikan(); isiNominal(); tulis();
+
+  form.onsubmit = async ev => {
+    ev.preventDefault();
+    const n = Number(jumlah.value);
+    if (!arah.value) return;
+    if (arah.value === "tarik" && n > saldo(jenis.value)) return notif("Saldo simpanan tidak mencukupi.", true);
+    let pesan = (arah.value === "setor" ? "Setor " : "Tarik ") + "simpanan " + jenis.value + " " + rupiah(n) + " untuk " + a.nama + "?";
+    if (jenis.value === "pokok" && arah.value === "setor" && saldo("pokok") >= Number(pg.simpanan_pokok))
+      pesan = "PERHATIAN: simpanan pokok anggota ini sudah " + rupiah(saldo("pokok")) + ". " + pesan;
+    if (!confirm(pesan)) return;
+    simpan.disabled = true;
+    try {
+      await jalan(db.rpc("catat_simpanan", {
+        p_anggota: a.id, p_jenis: jenis.value, p_arah: arah.value, p_jumlah: n, p_tanggal: tgl.value,
+        p_keterangan: ket.value.trim(), p_kunci: kunci, p_periode: periode.required ? periode.value + "-01" : null }));
+      notif("Transaksi tersimpan. Kuitansi bisa dicetak dari riwayat.");
+      await selesai();
+    } catch (e) { simpan.disabled = false; }
+  };
+  return form;
+}
+
+async function pengguna() {
+  const [daftar, anggota] = await Promise.all([
+    jalan(db.from("profiles").select("*").order("dibuat", { ascending: false })),
+    jalan(db.from("anggota").select("id,no_anggota,nama").order("nama"))
+  ]);
+  const pilih = (opsi, nilai) => {
+    const s = el("select", {}, ...opsi.map(([v, t]) => el("option", { value: v, textContent: t })));
+    s.value = nilai; return s;
+  };
+  const baris = daftar.map(u => {
+    const diri = u.id === profil.id;
+    const peran = pilih([["", "Belum diverifikasi"], ["anggota", "Anggota"], ["bendahara", "Bendahara"], ["ketua", "Ketua"], ["admin", "Admin"]], u.peran || "");
+    const opsi = [["", "- tidak dihubungkan -"], ...anggota.map(a => [a.id, a.no_anggota + " " + a.nama])];
+    if (!u.anggota_id) opsi.push(["baru", "+ Buat anggota baru dari akun ini"]);
+    const link = pilih(opsi, u.anggota_id || "");
+    const aktif = pilih([["1", "Aktif"], ["0", "Nonaktif"]], u.aktif ? "1" : "0");
+    const tombol = el("button", { textContent: "Simpan", disabled: diri });
+    tombol.onclick = async () => {
+      if (!confirm("Simpan hak akses untuk " + u.nama + " (" + u.email + ")?")) return;
+      tombol.disabled = true;
+      try {
+        let id = link.value;
+        if (id === "baru") {
+          id = await jalan(db.rpc("simpan_anggota", { p_id: null, p_nip: null, p_nama: u.nama, p_alamat: null,
+            p_hp: null, p_tanggal_masuk: hariIni() }));
+          link.append(el("option", { value: id, textContent: u.nama }));
+          link.value = id;  // agar tidak terbuat dua kali bila langkah berikut gagal
+        }
+        await jalan(db.rpc("atur_pengguna", { p_user: u.id, p_peran: peran.value || null,
+          p_anggota: id || null, p_aktif: aktif.value === "1" }));
+        notif("Tersimpan."); await pengguna();
+      } catch (e) { tombol.disabled = false; }
+    };
+    return el("tr", {}, ...[el("span", {}, u.nama, el("br"), el("small", { textContent: u.email })), peran, link, aktif, tombol]
+      .map(x => el("td", {}, x)));
+  });
+  $("isi").replaceChildren(el("h2", { textContent: "Verifikasi Pengguna" }),
+    el("div", { className: "kartu tabel" }, el("table", {},
+      el("tr", {}, ...["Pengguna", "Peran", "Data anggota", "Status", ""].map(t => el("th", { textContent: t }))), ...baris)));
+}
+
+if (!window.supabase || SUPABASE_URL.includes("XXXX")) {
+  $("auth").hidden = false;
+  $("form").replaceChildren(el("p", { textContent: window.supabase
+    ? "Aplikasi belum dikonfigurasi. Isi SUPABASE_URL dan SUPABASE_KEY di index.html."
+    : "Pustaka Supabase gagal dimuat. Periksa koneksi internet." }));
+} else {
+  db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  let pemulihan = location.hash.includes("type=recovery");
+  db.auth.onAuthStateChange((event, session) => {
+    if (event === "PASSWORD_RECOVERY") pemulihan = true;
+    if (event === "TOKEN_REFRESHED") return;
+    // hindari memanggil Supabase langsung di dalam callback ini
+    setTimeout(() => {
+      if (pemulihan && session) { pemulihan = false; aturMode("baru"); return; }
+      if (mode === "baru" && !$("auth").hidden && session) return;
+      if (profil && session && session.user.id === profil.id) return;
+      muat().catch(console.error);
+    }, 0);
+  });
+}
+</script>
+</body>
+</html>

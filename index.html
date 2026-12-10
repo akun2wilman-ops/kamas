@@ -504,7 +504,7 @@ async function pengguna() {
       el("tr", {}, ...["Pengguna", "Peran", "Data anggota", "Status", ""].map(t => el("th", { textContent: t }))), ...baris)));
 }
 
-if (!window.supabase || SUPABASE_URL.includes("XXXX")) {
+if (!window.supabase || SUPABASE_URL.includes("https://jbfocxlvyxynqmrzahic.supabase.co")) {
   $("auth").hidden = false;
   $("form").replaceChildren(el("p", { textContent: window.supabase
     ? "Aplikasi belum dikonfigurasi. Isi SUPABASE_URL dan SUPABASE_KEY di index.html."

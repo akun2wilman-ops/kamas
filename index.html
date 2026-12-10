@@ -29,6 +29,9 @@ main{flex:1;padding:20px;min-width:0}
 .alat{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}.alat input{flex:1;min-width:180px;width:auto}.alat select{width:auto}
 .lencana{padding:2px 8px;border-radius:99px;font-size:12px;background:#e3f1e9;color:var(--hijau)}
 .lencana.nonaktif{background:#f6eed3;color:#765c0b}.lencana.keluar{background:#f4e1e1;color:#8c2626}
+.lencana.menunggu,.lencana.disetujui{background:#f6eed3;color:#765c0b}.lencana.ditolak,.lencana.batal,.lencana.menunggak{background:#f4e1e1;color:#8c2626}
+textarea{font:inherit;width:100%;padding:9px 10px;border:1px solid var(--garis);border-radius:8px}
+.pilih{width:auto}
 .formulir{max-width:520px}.aksi{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
 dt{font-size:13px;opacity:.7}dd{margin:0 0 10px}
 .kanan{text-align:right;white-space:nowrap}tr.batal td{opacity:.55}h3{margin:20px 0 8px}
@@ -101,6 +104,7 @@ function notif(pesan, gagal) {
 function terjemah(p) {
   if (p.includes("anggota_nip_key")) return "NIP sudah dipakai anggota lain.";
   if (p.includes("profiles_anggota_id_key")) return "Data anggota itu sudah terhubung ke akun lain.";
+  if (p.includes("satu_pinjaman_terbuka")) return "Anggota ini sudah punya pinjaman lain yang belum selesai.";
   if (p === "Invalid login credentials") return "Email atau kata sandi salah.";
   if (p === "Email not confirmed") return "Email belum dikonfirmasi. Periksa kotak masuk Anda.";
   return p;
@@ -159,6 +163,8 @@ async function muat() {
   const aktif = profil.aktif && profil.peran;
   if (aktif && profil.peran !== "anggota") menu.push(["Data Anggota", dataAnggota]);
   if (aktif && profil.peran !== "anggota") menu.push(["Simpanan", simpanan]);
+  if (aktif && profil.peran !== "anggota") menu.push(["Pinjaman", () => daftarPinjaman(true)], ["Potong Gaji", potongGaji]);
+  if (aktif && profil.anggota_id) menu.push(["Pinjaman Saya", () => daftarPinjaman(false)]);
   if (aktif && profil.anggota_id) menu.push(["Simpanan Saya", () => bukuSimpanan(profil.anggota_id, false)], ["Data Saya", dataSaya]);
   if (profil.aktif && profil.peran === "admin") menu.push(["Verifikasi Pengguna", pengguna]);
   $("nav").replaceChildren(...menu.map(([label, fn], i) => el("button", {
@@ -303,12 +309,12 @@ const nomorBukti = t => "SMP-" + t.tanggal.replaceAll("-", "") + "-" + t.id.slic
 const th = judul => el("thead", {}, el("tr", {}, ...judul.map(t => el("th", { textContent: t }))));
 const sel = (x, kelas = "") => el("td", { className: kelas }, x);
 
-function cetak(judul, isi, pg, penerima) {
+function cetak(judul, isi, pg, penerima, kiri = "Anggota") {
   const ttd = (jabatan, nama) => el("div", {}, jabatan, el("br"), el("br"), el("br"), el("br"), "( " + (nama || "........................") + " )");
   $("cetak").replaceChildren(
     el("div", { className: "kop" }, el("h2", { textContent: pg.nama_koperasi + " - Koperasi Simpan Pinjam" }), el("p", { textContent: pg.alamat })),
     el("h2", { textContent: judul }), isi,
-    el("div", { className: "ttd" }, ttd("Anggota", penerima), ttd("Bendahara", pg.nama_bendahara)));
+    el("div", { className: "ttd" }, ttd(kiri, penerima), ttd("Bendahara", pg.nama_bendahara)));
   window.print();
 }
 
@@ -463,6 +469,287 @@ function formSimpanan(a, pg, saldo, selesai) {
   return form;
 }
 
+// ===== PINJAMAN =====
+const METODE = { flat: "Jasa flat", menurun: "Jasa menurun", murabahah: "Margin (murabahah)" };
+const jumlahkan = (daftar, f) => daftar.reduce((t, x) => t + Number(f(x)), 0);
+const lewat = j => !j.tanggal_lunas && j.jatuh_tempo < hariIni();
+const statusPinjaman = p => p.status === "berjalan" ? ((p.jadwal_angsuran || []).some(lewat) ? "menunggak" : "lancar") : p.status;
+const hariAntara = (a, b) => Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 864e5));
+const gagal = e => console.error(e);
+
+// Rumus sama dengan fungsi cairkan_pinjaman di database
+function simulasi(pokok, tenor, metode, tarif) {
+  const angsur = Math.floor(pokok / tenor), hasil = [];
+  let sisa = pokok;
+  for (let ke = 1; ke <= tenor; ke++) {
+    const bayar = ke === tenor ? sisa : angsur;
+    hasil.push({ ke, pokok: bayar, jasa: Math.round((metode === "menurun" ? sisa : pokok) * Math.round(tarif * 1000) / 100000) });
+    sisa -= bayar;
+  }
+  return hasil;
+}
+
+const tabelSimulasi = daftar => el("table", {}, th(["Ke", "Pokok", "Jasa", "Angsuran"]), el("tbody", {},
+  ...daftar.map(j => el("tr", {}, sel(j.ke), sel(rupiah(j.pokok), "kanan"), sel(rupiah(j.jasa), "kanan"), sel(rupiah(j.pokok + j.jasa), "kanan"))),
+  el("tr", {}, sel("Total"), sel(rupiah(jumlahkan(daftar, j => j.pokok)), "kanan"), sel(rupiah(jumlahkan(daftar, j => j.jasa)), "kanan"),
+    sel(rupiah(jumlahkan(daftar, j => j.pokok + j.jasa)), "kanan"))));
+
+async function daftarPinjaman(kelola) {
+  let q = db.from("pinjaman").select("*,anggota(no_anggota,nama),jadwal_angsuran(pokok,jatuh_tempo,tanggal_lunas)").order("nomor", { ascending: false });
+  if (!kelola) q = q.eq("anggota_id", profil.anggota_id);
+  const semua = await jalan(q);
+  const cari = el("input", { type: "search", placeholder: "Cari nama atau nomor pinjaman", ariaLabel: "Cari pinjaman" });
+  const saring = el("select", { ariaLabel: "Status" }, el("option", { value: "", textContent: "Semua status" }),
+    ...["menunggu", "disetujui", "lancar", "menunggak", "lunas", "ditolak", "batal"].map(v => el("option", { value: v, textContent: v })));
+  const badan = el("tbody");
+  const gambar = () => {
+    const k = cari.value.trim().toLowerCase();
+    badan.replaceChildren(...semua.filter(p => (!saring.value || statusPinjaman(p) === saring.value) &&
+        (p.nomor + " " + p.anggota.nama + " " + p.anggota.no_anggota).toLowerCase().includes(k)).map(p => el("tr", {},
+      sel(p.nomor), sel(p.anggota.nama), sel(rupiah(p.pokok), "kanan"), sel(p.tenor + " bln"),
+      sel(p.status === "berjalan" ? rupiah(jumlahkan(p.jadwal_angsuran.filter(j => !j.tanggal_lunas), j => j.pokok)) : "-", "kanan"),
+      sel(lencana(statusPinjaman(p))),
+      sel(el("button", { className: "sek", textContent: "Rincian", onclick: () => rincianPinjaman(p.id, kelola).catch(gagal) })))));
+    if (!badan.children.length) badan.append(el("tr", {}, el("td", { colSpan: 7, textContent: "Tidak ada pinjaman." })));
+  };
+  cari.oninput = saring.onchange = gambar; gambar();
+  const terbuka = semua.some(p => ["menunggu", "disetujui", "berjalan"].includes(p.status));
+  const bisaAjukan = kelola ? ["admin", "bendahara"].includes(profil.peran) : !terbuka;
+  $("isi").replaceChildren(el("h2", { textContent: kelola ? "Pinjaman" : "Pinjaman Saya" }),
+    el("div", { className: "alat" }, cari, saring,
+      bisaAjukan ? el("button", { textContent: "+ Ajukan pinjaman", onclick: () => formPinjaman(kelola).catch(gagal) }) : null),
+    el("div", { className: "kartu tabel" }, el("table", {}, th(["Nomor", "Anggota", "Pokok", "Tenor", "Sisa pokok", "Status", ""]), badan)));
+}
+
+async function formPinjaman(kelola) {
+  const [pg, anggota] = await Promise.all([
+    jalan(db.from("pengaturan").select("*").eq("id", 1).single()),
+    kelola ? jalan(db.from("anggota").select("id,no_anggota,nama").eq("status", "aktif").order("nama")) : Promise.resolve([])
+  ]);
+  let kunci = crypto.randomUUID();
+  const grup = (label, input, ...lain) => el("div", {}, el("label", { htmlFor: input.id, textContent: label }), input, ...lain);
+  const siapa = el("select", { id: "p_anggota", required: true }, el("option", { value: "", textContent: "- pilih anggota -" }),
+    ...anggota.map(a => el("option", { value: a.id, textContent: a.nama + " (" + a.no_anggota + ")" })));
+  const pokok = el("input", { id: "p_pokok", type: "number", min: "1000", max: String(Number(pg.plafon_maks)), step: "1000", required: true, inputMode: "numeric" });
+  const baca = el("small");
+  const tenor = el("input", { id: "p_tenor", type: "number", min: "1", max: String(pg.tenor_maks), step: "1", required: true });
+  const tujuan = el("textarea", { id: "p_tujuan", required: true, maxLength: 200, rows: 2 });
+  const hasil = el("div", { className: "tabel" });
+  const kirim = el("button", { type: "submit", textContent: "Kirim pengajuan" });
+  const kembali = () => daftarPinjaman(kelola).catch(gagal);
+  const form = el("form", { className: "kartu formulir" },
+    kelola ? grup("Anggota", siapa) : null,
+    grup("Jumlah pinjaman (maks. " + rupiah(pg.plafon_maks) + ")", pokok, baca),
+    grup("Tenor dalam bulan (maks. " + pg.tenor_maks + ")", tenor),
+    grup("Tujuan pinjaman", tujuan),
+    el("p", { textContent: METODE[pg.metode_jasa] + ", " + Number(pg.tarif_jasa_bulanan).toLocaleString("id-ID") + "% per bulan" }),
+    hasil,
+    el("div", { className: "aksi" }, kirim, el("button", { type: "button", className: "sek", textContent: "Batal", onclick: kembali })));
+  form.oninput = () => {
+    kunci = crypto.randomUUID();
+    const n = Number(pokok.value), t = Number(tenor.value);
+    baca.textContent = n > 0 ? terbilang(n) : "";
+    hasil.replaceChildren(...(n > 0 && n <= Number(pg.plafon_maks) && Number.isInteger(t) && t > 0 && t <= pg.tenor_maks
+      ? [el("h3", { textContent: "Simulasi angsuran" }), tabelSimulasi(simulasi(n, t, pg.metode_jasa, Number(pg.tarif_jasa_bulanan)))] : []));
+  };
+  form.onsubmit = async ev => {
+    ev.preventDefault();
+    if (!confirm("Ajukan pinjaman " + rupiah(pokok.value) + " selama " + tenor.value + " bulan?")) return;
+    kirim.disabled = true;
+    try {
+      await jalan(db.rpc("ajukan_pinjaman", { p_anggota: kelola ? siapa.value : null, p_pokok: Number(pokok.value),
+        p_tenor: Number(tenor.value), p_tujuan: tujuan.value.trim(), p_kunci: kunci }));
+      notif("Pengajuan terkirim, menunggu persetujuan ketua.");
+      await daftarPinjaman(kelola);
+    } catch (e) { kirim.disabled = false; }
+  };
+  $("isi").replaceChildren(el("h2", { textContent: "Ajukan Pinjaman" }), form);
+}
+
+async function rincianPinjaman(id, kelola) {
+  const [p, jadwal, bayar, pg] = await Promise.all([
+    jalan(db.from("pinjaman").select("*,anggota(no_anggota,nama)").eq("id", id).single()),
+    jalan(db.from("jadwal_angsuran").select("*").eq("pinjaman_id", id).order("ke")),
+    jalan(db.from("pembayaran_angsuran").select("*").eq("pinjaman_id", id).order("dibuat")),
+    jalan(db.from("pengaturan").select("*").eq("id", 1).single())
+  ]);
+  const ulang = () => rincianPinjaman(id, kelola);
+  const bendahara = kelola && profil.peran === "bendahara";
+  const identitas = () => el("p", { textContent: p.nomor + " - " + p.anggota.nama + " (" + p.anggota.no_anggota + ")" });
+  const belum = jadwal.filter(j => !j.tanggal_lunas);
+  const status = statusPinjaman({ ...p, jadwal_angsuran: jadwal });
+
+  // jalankan satu RPC dengan konfirmasi dan tombol terkunci selama proses
+  async function aksi(tombol, tanya, fungsi, data, berhasil) {
+    if (tanya && !confirm(tanya)) return;
+    tombol.disabled = true;
+    try { await jalan(db.rpc(fungsi, data)); notif(berhasil); await ulang(); }
+    catch (e) { tombol.disabled = false; }
+  }
+  const tombol = (teks, klik, kelas = "") => el("button", { type: "button", textContent: teks, className: kelas, onclick: ev => klik(ev.target) });
+
+  const info = [["Status", lencana(status)], ["Jumlah", rupiah(p.pokok) + " (" + terbilang(Number(p.pokok)) + ")"],
+    ["Tenor", p.tenor + " bulan"], ["Metode", METODE[p.metode] + ", " + Number(p.tarif).toLocaleString("id-ID") + "% per bulan"],
+    ["Tujuan", p.tujuan], ["Diajukan", tanggal(p.tanggal_ajuan)], ["Dicairkan", p.tanggal_cair ? tanggal(p.tanggal_cair) : "-"],
+    ["Catatan", p.catatan || "-"]];
+
+  const panel = [];
+  if (kelola && profil.peran === "ketua" && p.status === "menunggu") {
+    if (p.anggota_id === profil.anggota_id) panel.push(el("p", { textContent: "Anda tidak dapat memutuskan pinjaman sendiri." }));
+    else {
+      const putus = setuju => t => {
+        const catatan = prompt(setuju ? "Catatan persetujuan (boleh kosong):" : "Alasan penolakan:");
+        if (catatan === null) return;
+        if (!setuju && !catatan.trim()) return notif("Alasan penolakan wajib diisi.", true);
+        aksi(t, null, "putuskan_pinjaman", { p_pinjaman: id, p_setuju: setuju, p_catatan: catatan.trim() }, setuju ? "Pinjaman disetujui." : "Pinjaman ditolak.");
+      };
+      panel.push(el("div", { className: "aksi" }, tombol("Setujui", putus(true)), tombol("Tolak", putus(false), "sek")));
+    }
+  }
+  if (bendahara && p.status === "disetujui") {
+    const tgl = el("input", { id: "c_tgl", type: "date", value: hariIni(), max: hariIni() });
+    panel.push(el("div", { className: "kartu formulir" }, el("label", { htmlFor: "c_tgl", textContent: "Tanggal pencairan" }), tgl,
+      el("div", { className: "aksi" }, tombol("Cairkan " + rupiah(p.pokok), t => aksi(t, "Cairkan " + rupiah(p.pokok) + " kepada " + p.anggota.nama + "?",
+        "cairkan_pinjaman", { p_pinjaman: id, p_tanggal: tgl.value }, "Pinjaman dicairkan.")))));
+  }
+  if (bendahara && p.status === "berjalan" && belum.length) {
+    let kunci = crypto.randomUUID();
+    const tgl = el("input", { id: "b_tgl", type: "date", value: hariIni(), min: p.tanggal_cair, max: hariIni() });
+    const cara = el("select", { id: "b_cara" }, el("option", { value: "", textContent: "Angsuran ke-" + belum[0].ke }),
+      el("option", { value: "lunas", textContent: "Pelunasan dipercepat" }));
+    const potongan = el("input", { id: "b_potongan", type: "number", min: "0", step: "1", value: "0" });
+    const bPotongan = el("div", {}, el("label", { htmlFor: "b_potongan", textContent: "Potongan margin (Rp)" }), potongan);
+    const rinci = el("p");
+    // Rumus sama dengan fungsi bayar_angsuran di database
+    const hitung = () => {
+      const lunas = cara.value === "lunas", kena = lunas ? belum : [belum[0]];
+      const pokok = jumlahkan(kena, j => j.pokok);
+      const jasaPenuh = jumlahkan(kena.filter(j => !lunas || p.metode === "murabahah" || j.ke === belum[0].ke || j.jatuh_tempo <= tgl.value), j => j.jasa);
+      const diskon = lunas && p.metode === "murabahah" ? Number(potongan.value || 0) : 0;
+      const denda = jumlahkan(kena, j => hariAntara(j.jatuh_tempo, tgl.value) * Number(pg.denda_per_hari));
+      bPotongan.hidden = !(lunas && p.metode === "murabahah");
+      potongan.max = String(jasaPenuh);
+      const total = pokok + jasaPenuh - diskon + denda;
+      rinci.textContent = "Pokok " + rupiah(pokok) + " + jasa " + rupiah(jasaPenuh - diskon) + " + denda " + rupiah(denda) + " = " + rupiah(total);
+      return total;
+    };
+    const simpan = el("button", { type: "submit", textContent: "Terima pembayaran" });
+    const form = el("form", { className: "kartu formulir" },
+      el("label", { htmlFor: "b_cara", textContent: "Jenis pembayaran" }), cara,
+      el("label", { htmlFor: "b_tgl", textContent: "Tanggal bayar" }), tgl, bPotongan, rinci, el("div", { className: "aksi" }, simpan));
+    form.oninput = () => { kunci = crypto.randomUUID(); hitung(); };
+    form.onsubmit = ev => {
+      ev.preventDefault();
+      const lunas = cara.value === "lunas";
+      aksi(simpan, "Terima " + rupiah(hitung()) + " dari " + p.anggota.nama + "?", "bayar_angsuran",
+        { p_pinjaman: id, p_tanggal: tgl.value, p_kunci: kunci, p_lunasi: lunas,
+          p_potongan: lunas && p.metode === "murabahah" ? Number(potongan.value || 0) : 0 }, "Pembayaran tersimpan.");
+    };
+    hitung();
+    panel.push(form);
+    if (belum.length === jadwal.length) panel.push(el("div", { className: "aksi" }, tombol("Batalkan pencairan", t => {
+      const alasan = (prompt("Alasan membatalkan pencairan:") || "").trim();
+      if (alasan) aksi(t, null, "batal_pencairan", { p_pinjaman: id, p_alasan: alasan }, "Pencairan dibatalkan.");
+    }, "sek")));
+  }
+
+  const tabelJadwal = () => el("table", {}, th(["Ke", "Jatuh tempo", "Pokok", "Jasa", "Angsuran", "Keterangan"]), el("tbody", {},
+    ...jadwal.map(j => el("tr", {}, sel(j.ke), sel(tanggal(j.jatuh_tempo)), sel(rupiah(j.pokok), "kanan"), sel(rupiah(j.jasa), "kanan"),
+      sel(rupiah(Number(j.pokok) + Number(j.jasa)), "kanan"),
+      sel(j.tanggal_lunas ? "Dibayar " + tanggal(j.tanggal_lunas) : p.status === "berjalan" && lewat(j) ? "Menunggak" : "Belum dibayar")))));
+
+  const dibalik = new Set(bayar.map(b => b.membalik_id).filter(Boolean));
+  const total = b => Number(b.pokok) + Number(b.jasa) + Number(b.denda);
+  const kuitansi = b => {
+    const n = total(b);
+    const rinci = [["Nomor", "AGS-" + b.tanggal.replaceAll("-", "") + "-" + b.id.slice(0, 8).toUpperCase()], ["Tanggal", tanggal(b.tanggal)],
+      ["Anggota", p.anggota.no_anggota + " - " + p.anggota.nama], ["Pinjaman", p.nomor], ["Pokok", rupiah(b.pokok)], ["Jasa", rupiah(b.jasa)],
+      ["Denda", rupiah(b.denda)], ["Jumlah", rupiah(n)], ["Terbilang", terbilang(n)]];
+    if (dibalik.has(b.id)) rinci.push(["Status", "DIBATALKAN"]);
+    cetak("Kuitansi Angsuran", el("table", {}, ...rinci.map(([k, v]) => el("tr", {}, sel(k), sel(v)))), pg, p.anggota.nama);
+  };
+  const riwayat = el("table", {}, th(["Tanggal", "Pokok", "Jasa", "Denda", "Jumlah", ""]), el("tbody", {},
+    ...bayar.map(b => el("tr", { className: b.membalik_id || dibalik.has(b.id) ? "batal" : "" },
+      sel(tanggal(b.tanggal) + (b.membalik_id ? " (pembalik)" : dibalik.has(b.id) ? " (dibatalkan)" : "")),
+      sel(rupiah(b.pokok), "kanan"), sel(rupiah(b.jasa), "kanan"), sel(rupiah(b.denda), "kanan"), sel(rupiah(total(b)), "kanan"),
+      sel(b.membalik_id ? "" : el("div", { className: "alat", style: "margin:0;flex-wrap:nowrap" },
+        tombol("Kuitansi", () => kuitansi(b), "sek"),
+        bendahara && !dibalik.has(b.id) ? tombol("Batalkan", t => {
+          const alasan = (prompt("Alasan membatalkan pembayaran " + rupiah(total(b)) + ":") || "").trim();
+          if (alasan) aksi(t, null, "balik_angsuran", { p_pembayaran: b.id, p_alasan: alasan }, "Pembayaran dibatalkan.");
+        }, "sek") : null))))));
+
+  const cair = jadwal.length && p.status !== "batal";
+  $("isi").replaceChildren(...[
+    tombol("\u2190 Daftar pinjaman", () => daftarPinjaman(kelola).catch(gagal), "sek"),
+    el("h2", { textContent: "Rincian Pinjaman" }), identitas(),
+    el("dl", { className: "kartu formulir" }, ...info.flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", {}, v)])),
+    ...panel,
+    el("h3", { textContent: cair ? "Kartu angsuran" : "Simulasi angsuran" }),
+    cair ? el("div", { className: "alat" }, tombol("Cetak kartu angsuran", () =>
+      cetak("Kartu Angsuran", el("div", {}, identitas(), el("p", { textContent: "Pinjaman " + rupiah(p.pokok) + ", " + p.tenor + " bulan, dicairkan " + tanggal(p.tanggal_cair) }), tabelJadwal()), pg, p.anggota.nama), "sek")) : null,
+    el("div", { className: "kartu tabel" }, cair ? tabelJadwal() : tabelSimulasi(simulasi(Number(p.pokok), p.tenor, p.metode, Number(p.tarif)))),
+    bayar.length ? el("h3", { textContent: "Riwayat pembayaran" }) : null,
+    bayar.length ? el("div", { className: "kartu tabel" }, riwayat) : null
+  ].filter(Boolean));
+}
+
+// ===== POTONG GAJI =====
+function unduhCsv(nama, baris) {
+  const aman = v => {
+    let t = String(v ?? "");
+    if (typeof v === "string" && /^[=+\-@\t\r]/.test(t)) t = "'" + t;  // cegah rumus di Excel
+    return '"' + t.replaceAll('"', '""') + '"';
+  };
+  const url = URL.createObjectURL(new Blob(["\ufeff" + baris.map(b => b.map(aman).join(";")).join("\r\n")], { type: "text/csv" }));
+  el("a", { href: url, download: nama }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function potongGaji(bulanAwal) {
+  const bulan = el("input", { type: "month", value: bulanAwal || hariIni().slice(0, 7), className: "pilih", ariaLabel: "Bulan tagihan" });
+  const [data, pg] = await Promise.all([
+    jalan(db.rpc("tagihan_bulanan", { p_periode: bulan.value + "-01" })),
+    jalan(db.from("pengaturan").select("*").eq("id", 1).single())
+  ]);
+  const bendahara = profil.peran === "bendahara";
+  const label = new Date(bulan.value + "-01T00:00:00").toLocaleDateString("id-ID", { month: "long", year: "numeric" });
+  bulan.onchange = () => bulan.value && potongGaji(bulan.value).catch(gagal);
+  const centang = data.map(d => el("input", { type: "checkbox", checked: true, className: "pilih", value: d.anggota_id, ariaLabel: "Pilih " + d.nama }));
+  const terpilih = () => data.filter((d, i) => centang[i].checked);
+  const ringkas = el("p");
+  const hitung = () => ringkas.textContent = terpilih().length + " anggota dipilih, total " + rupiah(jumlahkan(terpilih(), d => d.total));
+  centang.forEach(c => c.onchange = hitung); hitung();
+  const tgl = el("input", { type: "date", value: hariIni(), max: hariIni(), className: "pilih", ariaLabel: "Tanggal bayar" });
+  const bayar = el("button", { textContent: "Tandai terbayar", disabled: !data.length });
+  bayar.onclick = async () => {
+    const pilih = terpilih();
+    if (!pilih.length) return notif("Pilih minimal satu anggota.", true);
+    if (!confirm("Catat pembayaran " + pilih.length + " anggota, total " + rupiah(jumlahkan(pilih, d => d.total)) + "?\nPastikan gaji sudah benar-benar dipotong.")) return;
+    bayar.disabled = true;
+    try {
+      const n = await jalan(db.rpc("bayar_tagihan", { p_periode: bulan.value + "-01", p_anggota: pilih.map(d => d.anggota_id), p_tanggal: tgl.value }));
+      notif(n + " tagihan dicatat terbayar.");
+      await potongGaji(bulan.value);
+    } catch (e) { bayar.disabled = false; }
+  };
+  const judul = ["No. Anggota", "Nama", "Simpanan wajib", "Angsuran", "Total"];
+  const total = () => [rupiah(jumlahkan(data, d => d.wajib)), rupiah(jumlahkan(data, d => d.angsuran)), rupiah(jumlahkan(data, d => d.total))];
+  const tabel = pilih => el("table", {}, th(pilih ? ["", ...judul] : judul), el("tbody", {},
+    ...data.map((d, i) => el("tr", {}, pilih ? sel(centang[i]) : null, sel(d.no_anggota), sel(d.nama),
+      sel(rupiah(d.wajib), "kanan"), sel(rupiah(d.angsuran), "kanan"), sel(rupiah(d.total), "kanan"))),
+    data.length ? el("tr", {}, pilih ? sel("") : null, sel("Total"), sel(""), ...total().map(t => sel(t, "kanan"))) : null));
+  $("isi").replaceChildren(...[el("h2", { textContent: "Potong Gaji" }),
+    el("div", { className: "alat" }, bulan,
+      el("button", { className: "sek", textContent: "Cetak daftar", onclick: () =>
+        cetak("Daftar Potongan Gaji " + label, tabel(false), pg, pg.nama_ketua, "Ketua") }),
+      el("button", { className: "sek", textContent: "Unduh CSV", onclick: () => unduhCsv("potong-gaji-" + bulan.value + ".csv",
+        [judul, ...data.map(d => [d.no_anggota, d.nama, Number(d.wajib), Number(d.angsuran), Number(d.total)])]) })),
+    el("div", { className: "kartu tabel" }, data.length ? tabel(true) : "Tidak ada tagihan untuk " + label + "."),
+    ringkas,
+    bendahara ? el("div", { className: "alat" }, tgl, bayar) : null].filter(Boolean));
+}
+
 async function pengguna() {
   const [daftar, anggota] = await Promise.all([
     jalan(db.from("profiles").select("*").order("dibuat", { ascending: false })),
@@ -504,7 +791,7 @@ async function pengguna() {
       el("tr", {}, ...["Pengguna", "Peran", "Data anggota", "Status", ""].map(t => el("th", { textContent: t }))), ...baris)));
 }
 
-if (!window.supabase || SUPABASE_URL.includes("https://jbfocxlvyxynqmrzahic.supabase.co")) {
+if (!window.supabase || SUPABASE_URL.includes("XXXX")) {
   $("auth").hidden = false;
   $("form").replaceChildren(el("p", { textContent: window.supabase
     ? "Aplikasi belum dikonfigurasi. Isi SUPABASE_URL dan SUPABASE_KEY di index.html."
